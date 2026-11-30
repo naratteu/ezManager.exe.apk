@@ -38,6 +38,13 @@ jobs:
           unzip -o ez.zip ezManager.exe -d winlator/app/src/main/assets/ez
           echo "$EZ_SHA256  winlator/app/src/main/assets/ez/ezManager.exe" | sha256sum -c
 
+      # Own application ID, name and icon, so it installs next to a stock Winlator. See patch/ezify.py.
+      - name: Make it a separate "ezManager" app
+        working-directory: winlator
+        run: |
+          pip install -q pefile pillow
+          python3 ../patch/ezify.py app/src/main/assets/ez/ezManager.exe
+
       - name: Build the control bridge (Win32 x86)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-i686
