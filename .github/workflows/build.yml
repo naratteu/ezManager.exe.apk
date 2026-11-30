@@ -1,0 +1,68 @@
+# Builds an APK that boots straight into Sollae's ezManager.exe on top of Winlator (Wine + Box64).
+# ezManager.exe is not in this repository: it is downloaded from the vendor at build time.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+env:
+  WINLATOR_APP: https://github.com/brunodev85/winlator-app
+  WINLATOR_REF: f8a211ce7fd776de9a2642b45d166016876eaa86 # Winlator 11.2
+  EZ_URL: https://www.sollae.co.kr/ko/download/pds_files/ezManager.zip
+  # The vendor URL has no version in it. If this check fails the file changed upstream: test the new one, then update the hash.
+  EZ_SHA256: 75c88939878629ccbf7b57a1294f5ba54cc26dd2ad16e05ed346087c6a1352a0 # ezManager.exe 3.3F
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Fetch Winlator and apply the patch
+        run: |
+          git init -q winlator && cd winlator
+          git fetch -q --depth 1 "$WINLATOR_APP" "$WINLATOR_REF" && git checkout -q FETCH_HEAD
+          git apply ../patch/ezboot.patch
+
+      - name: Download ezManager.exe from the vendor
+        run: |
+          mkdir -p winlator/app/src/main/assets/ez
+          curl -fsSL -o ez.zip "$EZ_URL"
+          unzip -o ez.zip ezManager.exe -d winlator/app/src/main/assets/ez
+          echo "$EZ_SHA256  winlator/app/src/main/assets/ez/ezManager.exe" | sha256sum -c
+
+      - name: Build the control bridge (Win32 x86)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-i686
+          i686-w64-mingw32-gcc -O1 -s -o winlator/app/src/main/assets/ez/bridge.exe bridge/bridge.c
+
+      # Without a fixed key every build is signed differently and cannot be installed over the previous one.
+      - name: Use a fixed signing key when one is configured
+        env:
+          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        if: env.KEYSTORE_B64 != ''
+        run: mkdir -p ~/.android && echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+
+      - name: Build the APK
+        working-directory: winlator
+        run: |
+          chmod +x gradlew && ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/*.apk ../ezmanager-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: ezmanager-android.apk
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" ezmanager-android.apk --title "$GITHUB_REF_NAME" --generate-notes

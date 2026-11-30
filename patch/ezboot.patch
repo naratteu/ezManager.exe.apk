@@ -1,0 +1,85 @@
+diff --git a/app/src/main/java/com/winlator/EzBoot.java b/app/src/main/java/com/winlator/EzBoot.java
+new file mode 100644
+index 0000000..754ab64
+--- /dev/null
++++ b/app/src/main/java/com/winlator/EzBoot.java
+@@ -0,0 +1,60 @@
++package com.winlator;
++
++import android.content.Intent;
++
++import com.winlator.container.Container;
++import com.winlator.container.ContainerManager;
++import com.winlator.core.FileUtils;
++
++import org.json.JSONObject;
++
++import java.io.File;
++import java.util.ArrayList;
++
++/** Boots straight into the bundled exe (assets/ez/) instead of the Winlator container list. */
++public class EzBoot {
++    private static final String EXE = "ezManager.exe";
++
++    public static void launch(final MainActivity activity) {
++        activity.runOnUiThread(() -> {
++            Intent intent = activity.getIntent();
++            // Winlator restarts MainActivity with these extras when the exe exits: stay in its own UI then.
++            if (intent.hasExtra("container_id") || intent.hasExtra("selected_menu_item_id")) return;
++
++            ContainerManager manager = new ContainerManager(activity);
++            ArrayList<Container> containers = manager.getContainers();
++            if (!containers.isEmpty()) {
++                start(activity, containers.get(0));
++                return;
++            }
++
++            try {
++                JSONObject data = new JSONObject();
++                data.put("name", "ez");
++                data.put("screenSize", "960x720");
++                // A plain Win32 dialog app needs no Direct3D: skip DXVK (its setup probes Vulkan) and the optional components.
++                data.put("dxwrapper", "wined3d");
++                data.put("wincomponents", "direct3d=0,directsound=0,directmusic=0,directshow=0,directplay=0,xaudio=0,vcrun2005=0,vcrun2010=0,wmdecoder=0");
++                manager.createContainerAsync(data, (container) -> {
++                    if (container != null) start(activity, container);
++                });
++            }
++            catch (Exception e) {}
++        });
++    }
++
++    private static void start(MainActivity activity, Container container) {
++        try {
++            File dir = new File(container.getRootDir(), ".wine/drive_c/ez");
++            dir.mkdirs();
++            String[] names = activity.getAssets().list("ez");
++            if (names != null) for (String name : names) FileUtils.copy(activity, "ez/"+name, new File(dir, name));
++
++            Intent intent = new Intent(activity, XServerDisplayActivity.class);
++            intent.putExtra("container_id", container.id);
++            intent.putExtra("exec_path", new File(dir, EXE).getPath());
++            activity.startActivity(intent);
++        }
++        catch (Exception e) {}
++    }
++}
+diff --git a/app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java b/app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java
+index 08fbf80..721de7d 100644
+--- a/app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java
++++ b/app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java
+@@ -74,12 +74,14 @@ public abstract class RootFSInstaller {
+             else AppUtils.showToast(activity, R.string.unable_to_install_system_files);
+ 
+             dialog.closeOnUiThread();
++            if (success) com.winlator.EzBoot.launch(activity);
+         });
+     }
+ 
+     public static void installIfNeeded(final MainActivity activity) {
+         RootFS rootFS = RootFS.find(activity);
+         if (!rootFS.isValid() || rootFS.getVersion() < LATEST_VERSION) install(activity);
++        else com.winlator.EzBoot.launch(activity);
+     }
+ 
+     private static void clearOptDir(File optDir) {
