@@ -1,9 +1,22 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 1262c0d..c3313a2 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -41,7 +41,7 @@
+             android:supportsPictureInPicture="true"
+             android:launchMode="singleTask"
+             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density|navigation"
+-            android:screenOrientation="sensorLandscape" />
++            android:screenOrientation="fullUser" />
+ 
+         <activity android:name="com.winlator.ControlsEditorActivity"
+             android:exported="false"
 diff --git a/app/src/main/java/com/winlator/EzBoot.java b/app/src/main/java/com/winlator/EzBoot.java
 new file mode 100644
-index 0000000..754ab64
+index 0000000..7d5a6d9
 --- /dev/null
 +++ b/app/src/main/java/com/winlator/EzBoot.java
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,65 @@
 +package com.winlator;
 +
 +import android.content.Intent;
@@ -17,9 +30,9 @@ index 0000000..754ab64
 +import java.io.File;
 +import java.util.ArrayList;
 +
-+/** Boots straight into the bundled exe (assets/ez/) instead of the Winlator container list. */
++/** Boots straight into the exe bundled in assets/ez/ instead of the Winlator container list. */
 +public class EzBoot {
-+    private static final String EXE = "ezManager.exe";
++    private static final String BRIDGE = "bridge.exe";
 +
 +    public static void launch(final MainActivity activity) {
 +        activity.runOnUiThread(() -> {
@@ -53,17 +66,74 @@ index 0000000..754ab64
 +        try {
 +            File dir = new File(container.getRootDir(), ".wine/drive_c/ez");
 +            dir.mkdirs();
-+            String[] names = activity.getAssets().list("ez");
-+            if (names != null) for (String name : names) FileUtils.copy(activity, "ez/"+name, new File(dir, name));
++            String exe = null;
++            for (String name : activity.getAssets().list("ez")) {
++                FileUtils.copy(activity, "ez/"+name, new File(dir, name));
++                // The exe to run is whichever one was bundled next to the bridge.
++                if (exe == null && name.toLowerCase().endsWith(".exe") && !name.equals(BRIDGE)) exe = name;
++            }
++            if (exe == null) return;
 +
 +            Intent intent = new Intent(activity, XServerDisplayActivity.class);
 +            intent.putExtra("container_id", container.id);
-+            intent.putExtra("exec_path", new File(dir, EXE).getPath());
++            intent.putExtra("exec_path", new File(dir, exe).getPath());
 +            activity.startActivity(intent);
 +        }
 +        catch (Exception e) {}
 +    }
 +}
+diff --git a/app/src/main/java/com/winlator/XServerDisplayActivity.java b/app/src/main/java/com/winlator/XServerDisplayActivity.java
+index 18acd68..af3f006 100644
+--- a/app/src/main/java/com/winlator/XServerDisplayActivity.java
++++ b/app/src/main/java/com/winlator/XServerDisplayActivity.java
+@@ -142,6 +142,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+         AppUtils.setActivityTheme(this);
+         super.onCreate(savedInstanceState);
+         AppUtils.hideSystemUI(this);
++        if (getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) {
++            getWindow().getDecorView().postDelayed(() -> AppUtils.showKeyboard(this), 1500L);
++        }
+         AppUtils.keepScreenOn(this);
+         setContentView(R.layout.xserver_display_activity);
+         ForegroundService.startSession(this);
+diff --git a/app/src/main/java/com/winlator/renderer/ViewTransformation.java b/app/src/main/java/com/winlator/renderer/ViewTransformation.java
+index f2ea516..ba2ef32 100644
+--- a/app/src/main/java/com/winlator/renderer/ViewTransformation.java
++++ b/app/src/main/java/com/winlator/renderer/ViewTransformation.java
+@@ -3,6 +3,7 @@ package com.winlator.renderer;
+ public class ViewTransformation {
+     public int viewOffsetX;
+     public int viewOffsetY;
++    public int touchOffsetY;
+     public int viewWidth;
+     public int viewHeight;
+     public float aspect;
+@@ -17,6 +18,12 @@ public class ViewTransformation {
+         viewHeight = (int)Math.ceil(innerHeight * aspect);
+         viewOffsetX = (int)((outerWidth - innerWidth * aspect) * 0.5f);
+         viewOffsetY = (int)((outerHeight - innerHeight * aspect) * 0.5f);
++        touchOffsetY = viewOffsetY;
++        if (outerHeight > outerWidth) {
++            // Portrait: keep the screen at the top so the on-screen keyboard can stay below it.
++            touchOffsetY = 0;
++            viewOffsetY = outerHeight - viewHeight; // the GL viewport is measured from the bottom
++        }
+ 
+         sceneScaleX = (innerWidth * aspect) / outerWidth;
+         sceneScaleY = (innerHeight * aspect) / outerHeight;
+diff --git a/app/src/main/java/com/winlator/widget/TouchpadView.java b/app/src/main/java/com/winlator/widget/TouchpadView.java
+index 89dd3fe..e46f57f 100644
+--- a/app/src/main/java/com/winlator/widget/TouchpadView.java
++++ b/app/src/main/java/com/winlator/widget/TouchpadView.java
+@@ -81,7 +81,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
+ 
+         float invAspect = 1.0f / viewTransformation.aspect;
+         if (!xServer.getRenderer().isFullscreen()) {
+-            XForm.makeTranslation(xform, -viewTransformation.viewOffsetX, -viewTransformation.viewOffsetY);
++            XForm.makeTranslation(xform, -viewTransformation.viewOffsetX, -viewTransformation.touchOffsetY);
+             XForm.scale(xform, invAspect, invAspect);
+         }
+         else XForm.makeScale(xform, invAspect, invAspect);
 diff --git a/app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java b/app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java
 index 08fbf80..721de7d 100644
 --- a/app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java

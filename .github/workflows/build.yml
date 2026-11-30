@@ -1,5 +1,6 @@
-# Builds an APK that boots straight into Sollae's ezManager.exe on top of Winlator (Wine + Box64).
-# ezManager.exe is not in this repository: it is downloaded from the vendor at build time.
+# Builds an APK that boots straight into one Windows exe on top of Winlator (Wine + Box64).
+# The exe is not in this repository: it is downloaded from its vendor at build time.
+# To wrap a different exe, change the EXE_* and APP_* values below.
 name: build
 on:
   push:
@@ -10,9 +11,12 @@ on:
 env:
   WINLATOR_APP: https://github.com/brunodev85/winlator-app
   WINLATOR_REF: f8a211ce7fd776de9a2642b45d166016876eaa86 # Winlator 11.2
-  EZ_URL: https://www.sollae.co.kr/ko/download/pds_files/ezManager.zip
+  EXE_URL: https://www.sollae.co.kr/ko/download/pds_files/ezManager.zip # a zip that contains the exe
+  EXE_NAME: ezManager.exe
   # The vendor URL has no version in it. If this check fails the file changed upstream: test the new one, then update the hash.
-  EZ_SHA256: 75c88939878629ccbf7b57a1294f5ba54cc26dd2ad16e05ed346087c6a1352a0 # ezManager.exe 3.3F
+  EXE_SHA256: 75c88939878629ccbf7b57a1294f5ba54cc26dd2ad16e05ed346087c6a1352a0 # ezManager.exe 3.3F
+  APP_ID: exe.ezmanagr # must be exactly 12 characters, see patch/ezify.py
+  APP_LABEL: ezManager
 permissions:
   contents: write
 jobs:
@@ -31,19 +35,19 @@ jobs:
           git fetch -q --depth 1 "$WINLATOR_APP" "$WINLATOR_REF" && git checkout -q FETCH_HEAD
           git apply ../patch/ezboot.patch
 
-      - name: Download ezManager.exe from the vendor
+      - name: Download the exe from the vendor
         run: |
           mkdir -p winlator/app/src/main/assets/ez
-          curl -fsSL -o ez.zip "$EZ_URL"
-          unzip -o ez.zip ezManager.exe -d winlator/app/src/main/assets/ez
-          echo "$EZ_SHA256  winlator/app/src/main/assets/ez/ezManager.exe" | sha256sum -c
+          curl -fsSL -o exe.zip "$EXE_URL"
+          unzip -o exe.zip "$EXE_NAME" -d winlator/app/src/main/assets/ez
+          echo "$EXE_SHA256  winlator/app/src/main/assets/ez/$EXE_NAME" | sha256sum -c
 
       # Own application ID, name and icon, so it installs next to a stock Winlator. See patch/ezify.py.
-      - name: Make it a separate "ezManager" app
+      - name: Make it a separate app
         working-directory: winlator
         run: |
           pip install -q pefile pillow
-          python3 ../patch/ezify.py app/src/main/assets/ez/ezManager.exe
+          python3 ../patch/ezify.py --id "$APP_ID" --label "$APP_LABEL" --exe "app/src/main/assets/ez/$EXE_NAME"
 
       - name: Build the control bridge (Win32 x86)
         run: |
@@ -61,15 +65,15 @@ jobs:
         working-directory: winlator
         run: |
           chmod +x gradlew && ./gradlew --no-daemon assembleDebug
-          cp app/build/outputs/apk/debug/*.apk ../ezmanager-android.apk
+          cp app/build/outputs/apk/debug/*.apk "../$APP_LABEL.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: ezmanager-android.apk
+          path: ${{ env.APP_LABEL }}.apk
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" ezmanager-android.apk --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" "$APP_LABEL.apk" --title "$GITHUB_REF_NAME" --generate-notes
